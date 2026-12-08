@@ -1,0 +1,25 @@
+name: Go CI
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          cache: false
+      - run: go mod tidy
+      - run: go test -race ./...
+      - run: go build ./...
+      - name: Runtime API smoke test
+        run: |
+          APP_ENV=local APP_DEBUG=true APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= APP_HOST=127.0.0.1 APP_PORT=8000 go run . serve >server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; cat server.log' EXIT
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8000/api/workflows > response.json; then break; fi
+            sleep 1
+          done
+          python -c 'import json; d=json.load(open("response.json")); assert len(d)==3 and d[0]["department"]=="finance"'
+          curl -fsS http://127.0.0.1:8000/api/version
